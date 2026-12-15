@@ -1,0 +1,15 @@
+<resources>
+    <item type="id" name="draft"/>
+    <item type="id" name="submit"/>
+    <item type="id" name="recognition"/>
+    <item type="id" name="pick_all"/>
+    <item type="id" name="pick_download"/>
+    <item type="id" name="pick_cancel"/>
+    <item type="id" name="pick_list"/>
+    <item type="id" name="pick_count"/>
+    <item type="id" name="pick_preview_toggle"/>
+    <item type="id" name="pick_preview_prev"/>
+    <item type="id" name="pick_preview_next"/>
+    <item type="id" name="pick_preview_close"/>
+    <item type="id" name="pick_preview_image"/>
+</resources>

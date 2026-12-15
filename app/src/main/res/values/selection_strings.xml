@@ -1,0 +1,11 @@
+<resources>
+    <string name="quality_selected">已选 %1$s</string>
+    <string name="quality_download">下载 %1$s</string>
+    <string name="pick_count">已选 %1$d / %2$d %3$s</string>
+    <string name="pick_download">下载所选（%1$d）</string>
+    <string name="pick_part">P%1$d</string>
+    <string name="pick_video">视频 %1$d</string>
+    <string name="pick_image_preview">图片预览　%1$d / %2$d</string>
+    <string name="pick_video_preview">视频封面　%1$d / %2$d</string>
+    <string name="transfer_percent">%1$s　%2$d%%</string>
+</resources>
