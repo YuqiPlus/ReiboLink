@@ -140,7 +140,7 @@ internal class History(private val ui: Ui, private val library: Library) {
 
     fun confirmClear(onCleared: () -> Unit) {
         AlertDialog.Builder(ui).setTitle("清空下载记录？")
-            .setMessage("相册中的图片和视频会保留。")
+            .setMessage("已下载的图片和视频会保留。")
             .setNegativeButton("取消",null)
             .setPositiveButton("清空") { _,_ -> library.clear(); onCleared() }.show()
     }

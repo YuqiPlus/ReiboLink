@@ -13,6 +13,7 @@
 ```powershell
 adb install -r dist\LinkCatch-0.1.6-universal.apk
 adb install -r -t app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
+adb shell am instrument -w -e folders true dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
 adb shell am instrument -w -e engine true -e links 'URL1,URL2' dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
 adb shell am instrument -w -e share true -e links 'URL1,URL2' dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
 adb shell am instrument -w -e share true -e aliases true -e links 'SHORT1,SHORT2,DIRECT1,DIRECT2' dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
@@ -22,6 +23,8 @@ adb shell am instrument -w -e pick quality -e auto true -e links 'YOUTUBE_VIDEO'
 adb shell am instrument -w -e pick quality -e quality 720 -e links 'YOUTUBE_VIDEO' dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
 adb shell am instrument -w -e pick cancel -e auto true -e links 'GALLERY1' dev.linkcatch.app.test/dev.linkcatch.app.SmokeRunner
 ```
+
+`folders` 使用本地测试数据验证图片和视频的保存位置、写入和读回，并模拟写入中途取消。分别在默认设置、只更改图片目录、两种媒体共用目录并按平台分类时执行。使用空测试目录，运行后确认没有残留文件。开启分类时会保留「抖音」子文件夹。此测试不访问内容平台，也不写入下载记录。
 
 普通测试检查引擎版本、媒体解码、存储长度及发布状态，默认清除本次测试创建的文件。`share` 测试用两条不同的短链构造分享文案，图集全选、分 P 确认默认项。`aliases` 额外提交对应作品页，检查展开后是否跳过重复作品。
 

@@ -9,7 +9,10 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import java.io.File
+import java.util.concurrent.CancellationException
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
@@ -30,6 +33,10 @@ class SmokeRunner : Instrumentation() {
 
     override fun onStart() {
         val links = options.getString("links").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (options.getString("folders").toBoolean()) {
+            checkFolders()
+            return
+        }
         if (options.containsKey("pick")) {
             checkPicker(links)
             return
@@ -93,9 +100,7 @@ class SmokeRunner : Instrumentation() {
                     if (!keep) {
                         for (file in post.entries) {
                             try {
-                                val uri = Uri.parse(file.uri)
-                                check(uri.authority == MediaStore.AUTHORITY && ContentUris.parseId(uri) > 0)
-                                check(targetContext.contentResolver.delete(uri, null, null) == 1)
+                                deleteTestFile(file)
                             } catch (e: Exception) {
                                 failed = true
                                 report("$label cleanup FAILED ${e.javaClass.simpleName}")
@@ -345,13 +350,69 @@ class SmokeRunner : Instrumentation() {
         })
     }
 
+    private fun deleteTestFile(file: SavedFile) {
+        val resolver = targetContext.contentResolver
+        val uri = Uri.parse(file.uri)
+        if (DocumentsContract.isTreeUri(uri)) {
+            check(DocumentsContract.deleteDocument(resolver, uri))
+        } else {
+            check(uri.authority == MediaStore.AUTHORITY && ContentUris.parseId(uri) > 0)
+            check(resolver.delete(uri, null, null) == 1)
+        }
+    }
+
+    // Verify routing and byte-for-byte output without contacting a content platform.
+    private fun checkFolders() {
+        val outcome = runCatching {
+            val folders = Library(targetContext).folders
+            val dir = java.nio.file.Files.createTempDirectory(targetContext.cacheDir.toPath(), "folder-test").toFile()
+            val files = listOf(File(dir, "image").apply { writeText("RIFFxxxxWEBPVP8X") },
+                File(dir, "video").apply { writeText("xxxxftypisom") })
+            try {
+                val album = Album(targetContext)
+                val post = album.publish("抖音", "test", files) {}
+                try {
+                    check(post.entries.size == 2)
+                    post.entries.forEachIndexed { i, file ->
+                        val uri = Uri.parse(file.uri)
+                        val tree = folders.tree(i == 1)
+                        if (tree == null) check(uri.authority == MediaStore.AUTHORITY)
+                        else check(file.uri.startsWith("$tree/document/"))
+                        val bytes = targetContext.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                        check(bytes.contentEquals(files[i].readBytes()))
+                    }
+                    report("Image and video readback OK, custom=${folders.images != null}/${folders.videos != null}, grouped=${folders.bySite}")
+                } finally {
+                    post.entries.forEach(::deleteTestFile)
+                }
+                var checks = 0
+                val cancelled = runCatching {
+                    album.publish("抖音", "cancel", files) {
+                        if (++checks == 4) throw CancellationException()
+                    }
+                }
+                check(cancelled.exceptionOrNull() is CancellationException)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+        finish(if (outcome.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
+            putString(REPORT_KEY_STREAMRESULT, outcome.fold({ "Folders OK\n" }, {
+                "Folders FAILED ${it.javaClass.simpleName} at ${it.stackTrace.firstOrNull()}\n"
+            }))
+        })
+    }
+
     private fun verify(file: SavedFile): Pair<Int, Int> {
         val resolver = targetContext.contentResolver
         val uri = Uri.parse(file.uri)
-        check(uri.authority == MediaStore.AUTHORITY && file.size > 0)
-        val columns = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.IS_PENDING)
-        checkNotNull(resolver.query(uri, columns, null, null, null)).use { cursor ->
-            check(cursor.moveToFirst() && cursor.getLong(0) == file.size && cursor.getInt(1) == 0)
+        check(file.size > 0)
+        if (!DocumentsContract.isTreeUri(uri)) {
+            check(uri.authority == MediaStore.AUTHORITY)
+            val columns = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.IS_PENDING)
+            checkNotNull(resolver.query(uri, columns, null, null, null)).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getLong(0) == file.size && cursor.getInt(1) == 0)
+            }
         }
         checkNotNull(resolver.openFileDescriptor(uri, "r")).use { descriptor ->
             check(descriptor.statSize == file.size)

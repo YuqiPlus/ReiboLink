@@ -3,7 +3,7 @@ package dev.linkcatch.app
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +16,16 @@ data class SavedPost(val site: String, val title: String, val entries: List<Save
 /** Keep just titles and content URIs. Never persist pasted text, signed links or visitor cookies. */
 class Library(context: Context) {
     private val preferences = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val resolver = context.contentResolver
+    internal var folders: SaveFolders
+        get() = SaveFolders(preferences.getString("images", null), preferences.getString("videos", null),
+            preferences.getBoolean("bySite", false))
+        set(value) {
+            preferences.edit().putString("images", value.images).putString("videos", value.videos)
+                .putBoolean("bySite", value.bySite).apply()
+            resolver.releaseUnusedFolders(value, all())
+        }
+
     var autoSave: Boolean
         get() = preferences.getBoolean("auto", false)
         set(value) = preferences.edit().putBoolean("auto", value).apply()
@@ -40,7 +50,9 @@ class Library(context: Context) {
 
     fun add(post: SavedPost) = synchronized(Library::class.java) {
         val data = JSONArray()
-        for (entry in listOf(post) + all().take(99)) {
+        val previous = all()
+        val updated = listOf(post) + previous.take(99)
+        for (entry in updated) {
             val files = JSONArray()
             entry.entries.forEach {
                 files.put(JSONObject().put("uri", it.uri).put("mime", it.mime).put("size", it.size))
@@ -49,9 +61,13 @@ class Library(context: Context) {
                 .put("files", files).put("time", entry.time))
         }
         preferences.edit().putString("posts", data.toString()).apply()
+        if (previous.size >= 100) resolver.releaseUnusedFolders(folders, updated)
     }
 
-    fun clear() = synchronized(Library::class.java) { preferences.edit().remove("posts").apply() }
+    fun clear() = synchronized(Library::class.java) {
+        preferences.edit().remove("posts").apply()
+        resolver.releaseUnusedFolders(folders, emptyList())
+    }
 }
 
 internal data class MediaType(val extension: String, val mime: String) {
@@ -86,28 +102,39 @@ internal fun identify(file: File): MediaType {
 internal class Album(context: Context) {
     private val resolver = context.contentResolver
 
-    /** Stage the entire post in MediaStore before exposing any of it in the gallery. */
+    private val folders = Library(context).folders
+
+    private fun createPending(type: MediaType, site: String, name: String): Uri {
+        val collection = if (type.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, type.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folders.albumPath(type.isVideo, site))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return resolver.insert(collection, values) ?: throw IOException("无法创建相册文件")
+    }
+
+    // MediaStore supports pending files. Document providers require explicit rollback on failure.
     fun publish(site: String, title: String, files: List<File>, checkActive: () -> Unit): SavedPost {
         val now = System.currentTimeMillis()
-        val created = mutableListOf<Uri>()
+        val pending = mutableListOf<Uri>()
+        val documents = mutableListOf<Uri>()
+        val folder = DocumentFolder(resolver)
         val results = mutableListOf<SavedFile>()
         try {
             for ((index, source) in files.withIndex()) {
                 checkActive()
                 val type = identify(source)
-                val collection = if (type.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                val folder = if (type.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
                 val name = "LinkCatch_" + site + "_" + now + "_" + (index + 1).toString().padStart(2, '0') + "." + type.extension
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, type.mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/LinkCatch")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                val tree = folders.tree(type.isVideo)
+                val uri = if (tree == null) {
+                    createPending(type, site, name).also { pending.add(it) }
+                } else {
+                    folder.create(tree, site.takeIf { folders.bySite }, type, name).also { documents.add(it) }
                 }
-                val uri = resolver.insert(collection, values) ?: throw IOException("无法创建相册文件")
-                created.add(uri)
-                val output = resolver.openOutputStream(uri) ?: throw IOException("无法写入相册")
+                val output = resolver.openOutputStream(uri) ?: throw IOException("无法写入文件")
                 output.use { out ->
                     source.inputStream().use { input ->
                         val buffer = ByteArray(128 * 1024)
@@ -123,12 +150,14 @@ internal class Album(context: Context) {
             }
             checkActive()
             val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            created.forEach {
+            pending.forEach {
                 if (resolver.update(it, publish, null, null) != 1) throw IOException("相册保存失败")
             }
             return SavedPost(site, title, results, now)
         } catch (error: Exception) {
-            created.forEach { runCatching { resolver.delete(it, null, null) } }
+            pending.forEach { runCatching { resolver.delete(it, null, null) } }
+            documents.forEach { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            if (error is SecurityException) throw IOException("保存权限已失效，请在设置中重新选择保存位置", error)
             throw error
         }
     }

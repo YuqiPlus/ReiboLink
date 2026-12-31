@@ -1,11 +1,15 @@
 package dev.linkcatch.app
 
 import android.Manifest
+import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.os.Bundle
 import android.text.*
 import android.view.Gravity
@@ -317,6 +321,44 @@ class MainActivity : Ui() {
         },h=48,top=22)
     }
 
+    @Suppress("DEPRECATION")
+    private fun pickFolder(target: FolderTarget, dialog: Dialog) {
+        if (Transfers.state.busy) return message("请在当前任务结束后更改保存位置")
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(FOLDER_ACCESS or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            library.folders.tree(target == FolderTarget.VIDEOS)?.let {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(it))
+            }
+        }
+        try {
+            startActivityForResult(picker, target.request)
+            dialog.dismiss()
+        } catch (_: ActivityNotFoundException) {
+            message("未找到系统文件选择器")
+        }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val target = FolderTarget.entries.firstOrNull { it.request == requestCode } ?: return
+        val tree = data?.data
+        if (resultCode == RESULT_OK && tree != null) {
+            when {
+                Transfers.state.busy -> message("请在当前任务结束后更改保存位置")
+                !DocumentsContract.isTreeUri(tree) || (data.flags and FOLDER_ACCESS) != FOLDER_ACCESS ->
+                    message("请选择允许读写的文件夹")
+                else -> try {
+                    contentResolver.takePersistableUriPermission(tree, FOLDER_ACCESS)
+                    library.folders = library.folders.select(target, tree.toString())
+                } catch (_: SecurityException) {
+                    message("无法保留文件夹权限，请重新选择")
+                }
+            }
+        }
+        settings()
+    }
+
     private fun settings() = sheet("设置") { dialog ->
         put(Switch(this@MainActivity).apply {
             text="收到分享后自动解析"
@@ -326,10 +368,64 @@ class MainActivity : Ui() {
             setOnCheckedChangeListener { _, enabled -> library.autoSave=enabled }
         },h=50)
         put(label("图集、多分 P 和有多档画质的 YouTube 视频会等你选择，其他单项直接保存。预览和下载可能使用移动数据。",13,muted))
-        put(label("保存位置",16,bold=true),top=25)
-        put(label("图片存入 Pictures/LinkCatch\n视频存入 Movies/LinkCatch",14,muted).apply {
-            setLineSpacing(4.dp.toFloat(),1f)
-        },top=8)
+        val paths = mutableMapOf<Boolean, TextView>()
+        val reset = label("恢复默认",14,blue)
+        val group = Switch(this@MainActivity)
+        fun refreshFolders() {
+            val folders = library.folders
+            paths.forEach { (video, label) -> label.text = folders.description(video) }
+            reset.visibility = if (folders == SaveFolders()) View.GONE else View.VISIBLE
+            group.isChecked = folders.bySite
+        }
+        put(row().apply {
+            put(label("保存位置",16,bold=true),0,wrap,1f)
+            put(reset.apply {
+                action {
+                    if (Transfers.state.busy) message("请在当前任务结束后更改保存位置")
+                    else {
+                        library.folders = SaveFolders()
+                        refreshFolders()
+                    }
+                }
+            },wrap,46)
+        },h=46,top=12)
+        put(column().apply {
+            background = box(16,color("F5F7FF"))
+            pad(12,2)
+            fun destination(video: Boolean) {
+                val target = if (video) FolderTarget.VIDEOS else FolderTarget.IMAGES
+                put(row().apply {
+                    pad(0,12)
+                    put(column().apply {
+                        put(label(if (video) "视频" else "图片",15,bold=true))
+                        paths[video] = put(label("",13,muted),top=4)
+                    },0,wrap,1f)
+                    put(label("更改",14,blue),wrap,left=10)
+                    action { pickFolder(target, dialog) }
+                })
+            }
+            destination(false)
+            divider()
+            destination(true)
+        })
+        put(label("图片和视频使用同一文件夹",15,blue,true).apply {
+            action { pickFolder(FolderTarget.BOTH, dialog) }
+        },h=48)
+        put(group.apply {
+            text="按平台创建子文件夹"
+            textSize=15f
+            setTextColor(ink)
+            setOnCheckedChangeListener { _, enabled ->
+                val folders = library.folders
+                if (enabled != folders.bySite) {
+                    if (Transfers.state.busy) message("请在当前任务结束后更改保存位置")
+                    else library.folders = folders.copy(bySite=enabled)
+                    refreshFolders()
+                }
+            }
+        },h=48)
+        refreshFolders()
+        put(label("仅影响新下载的文件。自定义文件夹中的内容可能不会在相册中显示。",13,muted))
         put(label("检查下载引擎更新",16,blue,true).apply {
             action { dialog.dismiss(); startTask(Intent(this@MainActivity,DownloadService::class.java).setAction(DownloadService.UPDATE)) }
         },h=47,top=14)

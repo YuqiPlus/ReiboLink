@@ -137,7 +137,7 @@ class DownloadService : Service() {
         ).joinToString("、")
         val message = listOfNotNull(
             if (run.cancelled) "已取消" else null,
-            if (counts.isNotEmpty()) "已保存 $counts 到相册" else null,
+            if (counts.isNotEmpty()) "已保存 $counts" else null,
             if (duplicates > 0) "已跳过 $duplicates 条重复链接" else null,
             if (skipped == 0) null else if (links.size == 1) "已取消选择" else "已跳过 $skipped 条链接",
             if (failures.isNotEmpty()) failures.distinct().joinToString("\n") else null

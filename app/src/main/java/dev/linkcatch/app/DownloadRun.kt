@@ -127,7 +127,7 @@ internal class DownloadRun(context: Context, private val present: (PickRequest) 
     ): SavedPost {
         checkActive()
         // Short URLs can only be compared after the platform reveals their destination.
-        // Only mark a work as saved after the entire set has reached MediaStore.
+        // Deduplicate only after all files in the post have been published.
         var key = link.site to ShareLinks.identity(link.site, link.url.toHttpUrl())
         fun resolved(page: HttpUrl) {
             key = link.site to ShareLinks.identity(link.site, page)
@@ -216,7 +216,7 @@ internal class DownloadRun(context: Context, private val present: (PickRequest) 
                 }
             }
             checkActive()
-            onProgress(100, "正在保存到相册")
+            onProgress(100, "正在保存文件")
             val display = (partTitle ?: title).replace(Regex("""\s+"""), " ").trim().take(140).ifBlank { link.site.label + "作品" }
             return Album(app).publish(link.site.label, display, files, ::checkActive).also { saved.add(key) }
         } finally {
